@@ -240,6 +240,91 @@ static bool run_delta_test(qingming_g64_ntt_context* ctx) {
     return false;
 }
 
+static bool run_padded_fixed_domain_tests(qingming_g64_ntt_context* ctx) {
+    constexpr int N = QINGMING_G64_NTT_N;
+
+    /*
+     * Fixed-domain padded protocol test.
+     *
+     * The GPU operator is specialized for N = 2^24. For any logical length
+     * L <= N, users can place the L input coefficients in the first L slots,
+     * zero-fill the remaining N - L slots, and run the same fixed NTT.
+     *
+     * This is not the same as a native length-L NTT. It is an N=2^24 NTT of
+     * a zero-padded polynomial/vector, which is exactly the intended fixed
+     * operator protocol for STARK/LDE-style pipelines.
+     */
+    const std::vector<int> logical_sizes = {
+        1,
+        2,
+        3,
+        7,
+        16,
+        255,
+        256,
+        257,
+        1024,
+        (1 << 16) - 1,
+        (1 << 16),
+        (1 << 20) + 123,
+        (1 << 23),
+        N
+    };
+
+    std::vector<uint64_t> input(N);
+    std::vector<uint64_t> transformed(N);
+    std::vector<uint64_t> recovered(N);
+
+    for (int logical_size : logical_sizes) {
+        std::fill(input.begin(), input.end(), 0);
+        std::fill(transformed.begin(), transformed.end(), 0);
+        std::fill(recovered.begin(), recovered.end(), 0);
+
+        for (int i = 0; i < logical_size; ++i) {
+            input[i] = to_field(splitmix64(0x51554C4FULL ^ static_cast<uint64_t>(logical_size) ^ static_cast<uint64_t>(i)));
+        }
+
+        require_success(qingming_g64_ntt_forward(ctx, 0, input.data(), transformed.data()), "padded forward NTT");
+        require_success(qingming_g64_ntt_inverse(ctx, 0, transformed.data(), recovered.data()), "padded inverse NTT");
+
+        int mismatch_count = 0;
+
+        for (int i = 0; i < logical_size; ++i) {
+            if (recovered[i] != input[i]) {
+                if (mismatch_count < 10) {
+                    std::cerr << "Padded mismatch at logical_size=" << logical_size
+                              << ", index=" << i
+                              << ": expected=" << input[i]
+                              << ", got=" << recovered[i] << std::endl;
+                }
+                ++mismatch_count;
+            }
+        }
+
+        for (int i = logical_size; i < N; ++i) {
+            if (recovered[i] != 0) {
+                if (mismatch_count < 10) {
+                    std::cerr << "Padding tail mismatch at logical_size=" << logical_size
+                              << ", index=" << i
+                              << ": expected=0, got=" << recovered[i] << std::endl;
+                }
+                ++mismatch_count;
+            }
+        }
+
+        if (mismatch_count != 0) {
+            std::cerr << "[FAIL] Fixed-domain padded protocol logical_size="
+                      << logical_size << ", mismatch_count=" << mismatch_count << std::endl;
+            return false;
+        }
+
+        std::cout << "[PASS] Fixed-domain padded protocol, logical_size="
+                  << logical_size << " padded_to=" << N << std::endl;
+    }
+
+    return true;
+}
+
 static bool run_cpu_reference_test(qingming_g64_ntt_context* ctx, unsigned cpu_threads) {
     constexpr int N = QINGMING_G64_NTT_N;
 
@@ -280,11 +365,13 @@ static void print_usage(const char* prog) {
               << "Options:\n"
               << "  --roundtrip-only       Run only GPU NTT/iNTT roundtrip\n"
               << "  --delta                Run delta vector test\n"
+              << "  --padded               Run fixed-domain padded protocol tests\n"
+              << "  --no-padded            Skip fixed-domain padded protocol tests\n"
               << "  --cpu-reference        Run full independent CPU reference comparison\n"
               << "  --threads N            CPU reference thread count, default = hardware_concurrency\n"
               << "  --help, -h             Show this help\n\n"
               << "Default:\n"
-              << "  roundtrip + delta\n\n"
+              << "  roundtrip + delta + fixed-domain padded protocol tests\n\n"
               << "Strong validation:\n"
               << "  " << prog << " --cpu-reference --threads 32\n";
 }
@@ -293,6 +380,7 @@ int main(int argc, char** argv) {
     bool run_roundtrip = true;
     bool run_delta = true;
     bool run_cpu_ref = false;
+    bool run_padded = true;
     unsigned cpu_threads = 0;
 
     for (int i = 1; i < argc; ++i) {
@@ -301,9 +389,14 @@ int main(int argc, char** argv) {
         if (arg == "--roundtrip-only") {
             run_roundtrip = true;
             run_delta = false;
+            run_padded = false;
             run_cpu_ref = false;
         } else if (arg == "--delta") {
             run_delta = true;
+        } else if (arg == "--padded") {
+            run_padded = true;
+        } else if (arg == "--no-padded") {
+            run_padded = false;
         } else if (arg == "--cpu-reference") {
             run_cpu_ref = true;
         } else if (arg == "--threads" && i + 1 < argc) {
@@ -329,6 +422,7 @@ int main(int argc, char** argv) {
 
     if (run_roundtrip) ok = run_roundtrip_test(ctx) && ok;
     if (run_delta) ok = run_delta_test(ctx) && ok;
+    if (run_padded) ok = run_padded_fixed_domain_tests(ctx) && ok;
     if (run_cpu_ref) ok = run_cpu_reference_test(ctx, cpu_threads) && ok;
 
     require_success(qingming_g64_ntt_destroy(ctx), "destroy context");

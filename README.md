@@ -6,7 +6,7 @@ This repository focuses on one primitive only:
 
 - Field: Goldilocks / G64
 - Prime: `p = 2^64 - 2^32 + 1`
-- Domain size: `N = 2^24 = 16,777,216`
+- Fixed domain size: `N = 2^24 = 16,777,216`
 - Decomposition: `256 × 256 × 256`
 - Local operator: 256-point register/wave-shuffle NTT
 - Backend: AMD HIP / ROCm
@@ -18,6 +18,26 @@ This repository focuses on one primitive only:
   - CPU: AMD Ryzen 9 9950X
 
 This is not a full ZK prover. It is a standalone NTT primitive.
+
+## What this project provides
+
+Qingming G64 NTT provides a fixed-domain Goldilocks/G64 NTT operator:
+
+```text
+N = 2^24 = 16,777,216
+```
+
+It supports:
+
+- forward NTT
+- inverse NTT
+- host-to-host API
+- device-resident API
+- full-size GPU NTT/iNTT roundtrip validation
+- delta-vector validation
+- fixed-domain padded protocol validation
+- full-size independent CPU reference validation
+- host-to-host and device-only benchmark modes
 
 ## Layout
 
@@ -60,7 +80,107 @@ Qingming G64 NTT correctness test
 N = 16777216 = 2^24
 [PASS] GPU NTT/iNTT roundtrip
 [PASS] Delta vector forward NTT: NTT([1,0,...,0]) == all ones
+[PASS] Fixed-domain padded protocol, logical_size=1 padded_to=16777216
+[PASS] Fixed-domain padded protocol, logical_size=2 padded_to=16777216
+[PASS] Fixed-domain padded protocol, logical_size=3 padded_to=16777216
+[PASS] Fixed-domain padded protocol, logical_size=7 padded_to=16777216
+[PASS] Fixed-domain padded protocol, logical_size=16 padded_to=16777216
+[PASS] Fixed-domain padded protocol, logical_size=255 padded_to=16777216
+[PASS] Fixed-domain padded protocol, logical_size=256 padded_to=16777216
+[PASS] Fixed-domain padded protocol, logical_size=257 padded_to=16777216
+[PASS] Fixed-domain padded protocol, logical_size=1024 padded_to=16777216
+[PASS] Fixed-domain padded protocol, logical_size=65535 padded_to=16777216
+[PASS] Fixed-domain padded protocol, logical_size=65536 padded_to=16777216
+[PASS] Fixed-domain padded protocol, logical_size=1048699 padded_to=16777216
+[PASS] Fixed-domain padded protocol, logical_size=8388608 padded_to=16777216
+[PASS] Fixed-domain padded protocol, logical_size=16777216 padded_to=16777216
 [PASS] All selected tests passed
+```
+
+## Fixed-domain padded protocol
+
+Qingming G64 NTT is a fixed-domain operator specialized for:
+
+```text
+N = 2^24 = 16,777,216
+```
+
+For any logical input length:
+
+```text
+L <= 2^24
+```
+
+the input can be embedded into the fixed domain by zero-padding:
+
+```text
+logical input length L
+→ place input[0..L) in the first L slots
+→ zero-fill input[L..2^24)
+→ run the same fixed N = 2^24 G64 NTT operator
+```
+
+Important distinction:
+
+```text
+This is not a native length-L NTT.
+It is an N = 2^24 NTT of a zero-padded vector or polynomial.
+```
+
+This fixed-domain protocol is useful for STARK/LDE-style workloads, where a smaller trace or coefficient vector is embedded into a larger evaluation domain.
+
+The test suite validates the fixed-domain padded protocol by checking:
+
+```text
+logical input
+→ zero-padding to 2^24
+→ GPU NTT
+→ GPU iNTT
+→ recovered[0..L) == original input[0..L)
+→ recovered[L..2^24) == 0
+```
+
+## 8x LDE interpretation
+
+Because the fixed operator domain is:
+
+```text
+N = 2^24
+```
+
+it naturally supports 8x LDE for logical coefficient vectors of length:
+
+```text
+L = 2^21
+```
+
+since:
+
+```text
+2^24 / 2^21 = 8
+```
+
+Protocol:
+
+```text
+2^21 coefficients
+→ zero-pad to 2^24
+→ run fixed N = 2^24 G64 NTT
+→ obtain 8x LDE evaluations
+```
+
+More generally:
+
+```text
+L = 2^21  -> exact 8x LDE into the fixed 2^24 domain
+L < 2^21  -> larger-than-8x fixed-domain extension
+L > 2^21  -> still supported by the fixed operator, but expansion factor is less than 8x
+```
+
+So the current release should be understood as:
+
+```text
+A fixed N = 2^24 Goldilocks/G64 NTT operator that can be used as a zero-padded fixed-domain LDE primitive.
 ```
 
 ## Strong correctness validation with independent CPU reference
@@ -75,6 +195,7 @@ Default mode runs:
 
 - GPU NTT → GPU iNTT roundtrip
 - delta-vector test: `NTT([1,0,...,0]) == [1,1,...,1]`
+- fixed-domain padded protocol tests
 
 Strong validation mode:
 
@@ -103,12 +224,26 @@ Qingming G64 NTT correctness test
 N = 16777216 = 2^24
 [PASS] GPU NTT/iNTT roundtrip
 [PASS] Delta vector forward NTT: NTT([1,0,...,0]) == all ones
+[PASS] Fixed-domain padded protocol, logical_size=1 padded_to=16777216
+[PASS] Fixed-domain padded protocol, logical_size=2 padded_to=16777216
+[PASS] Fixed-domain padded protocol, logical_size=3 padded_to=16777216
+[PASS] Fixed-domain padded protocol, logical_size=7 padded_to=16777216
+[PASS] Fixed-domain padded protocol, logical_size=16 padded_to=16777216
+[PASS] Fixed-domain padded protocol, logical_size=255 padded_to=16777216
+[PASS] Fixed-domain padded protocol, logical_size=256 padded_to=16777216
+[PASS] Fixed-domain padded protocol, logical_size=257 padded_to=16777216
+[PASS] Fixed-domain padded protocol, logical_size=1024 padded_to=16777216
+[PASS] Fixed-domain padded protocol, logical_size=65535 padded_to=16777216
+[PASS] Fixed-domain padded protocol, logical_size=65536 padded_to=16777216
+[PASS] Fixed-domain padded protocol, logical_size=1048699 padded_to=16777216
+[PASS] Fixed-domain padded protocol, logical_size=8388608 padded_to=16777216
+[PASS] Fixed-domain padded protocol, logical_size=16777216 padded_to=16777216
 
 [CPU reference] Full-size independent CPU reference enabled.
 [CPU reference] This computes a standard radix-2 CPU NTT for N = 2^24.
 [CPU reference] This may take seconds to minutes depending on CPU and compiler flags.
 [CPU reference] Threads: 32
-[CPU reference] CPU forward NTT time: 395.624 ms
+[CPU reference] CPU forward NTT time: 396.474 ms
 [PASS] GPU forward NTT matches independent CPU reference
 [PASS] All selected tests passed
 ```
@@ -123,9 +258,6 @@ N = 16777216 = 2^24
 [PASS] GPU NTT/iNTT roundtrip
 [PASS] Delta vector forward NTT: NTT([1,0,...,0]) == all ones
 
-[CPU reference] Full-size independent CPU reference enabled.
-[CPU reference] This computes a standard radix-2 CPU NTT for N = 2^24.
-[CPU reference] This may take seconds to minutes depending on CPU and compiler flags.
 [CPU reference] Threads: 16
 [CPU reference] CPU forward NTT time: 422.02 ms
 [PASS] GPU forward NTT matches independent CPU reference
@@ -142,9 +274,6 @@ N = 16777216 = 2^24
 [PASS] GPU NTT/iNTT roundtrip
 [PASS] Delta vector forward NTT: NTT([1,0,...,0]) == all ones
 
-[CPU reference] Full-size independent CPU reference enabled.
-[CPU reference] This computes a standard radix-2 CPU NTT for N = 2^24.
-[CPU reference] This may take seconds to minutes depending on CPU and compiler flags.
 [CPU reference] Threads: 8
 [CPU reference] CPU forward NTT time: 519.706 ms
 [PASS] GPU forward NTT matches independent CPU reference
@@ -157,10 +286,11 @@ Summary:
 Correctness:
   GPU NTT/iNTT roundtrip: PASS
   Delta vector test: PASS
+  Fixed-domain padded protocol: PASS
   Full-size independent CPU reference: PASS
 
 CPU forward NTT, N = 2^24:
-  32 threads: 395.624 ms
+  32 threads: 396.474 ms
   16 threads: 422.02 ms
    8 threads: 519.706 ms
 ```
