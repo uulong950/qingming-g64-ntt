@@ -15,6 +15,7 @@ This repository focuses on one primitive only:
   - Compiler: `amdclang 22.0.0git`
   - Target: `gfx1100`
   - GPU: AMD Radeon RX 7900 XTX
+  - CPU: AMD Ryzen 9 9950X
 
 This is not a full ZK prover. It is a standalone NTT primitive.
 
@@ -52,12 +53,15 @@ cmake --build build -j$(nproc)
 ./build/test_ntt
 ```
 
-Expected:
+Observed output:
 
 ```text
-[PASS] NTT/iNTT roundtrip
+Qingming G64 NTT correctness test
+N = 16777216 = 2^24
+[PASS] GPU NTT/iNTT roundtrip
+[PASS] Delta vector forward NTT: NTT([1,0,...,0]) == all ones
+[PASS] All selected tests passed
 ```
-
 
 ## Strong correctness validation with independent CPU reference
 
@@ -88,6 +92,79 @@ The CPU reference intentionally does not reuse the GPU 3D decomposition. It uses
 
 On CPUs such as AMD Ryzen 9 9950X, this is intended as a strong correctness/audit path. It may take noticeably longer than the GPU benchmark.
 
+### CPU reference validation results
+
+32-thread CPU reference:
+
+```text
+./build/test_ntt --cpu-reference --threads 32
+
+Qingming G64 NTT correctness test
+N = 16777216 = 2^24
+[PASS] GPU NTT/iNTT roundtrip
+[PASS] Delta vector forward NTT: NTT([1,0,...,0]) == all ones
+
+[CPU reference] Full-size independent CPU reference enabled.
+[CPU reference] This computes a standard radix-2 CPU NTT for N = 2^24.
+[CPU reference] This may take seconds to minutes depending on CPU and compiler flags.
+[CPU reference] Threads: 32
+[CPU reference] CPU forward NTT time: 395.624 ms
+[PASS] GPU forward NTT matches independent CPU reference
+[PASS] All selected tests passed
+```
+
+16-thread CPU reference:
+
+```text
+./build/test_ntt --cpu-reference --threads 16
+
+Qingming G64 NTT correctness test
+N = 16777216 = 2^24
+[PASS] GPU NTT/iNTT roundtrip
+[PASS] Delta vector forward NTT: NTT([1,0,...,0]) == all ones
+
+[CPU reference] Full-size independent CPU reference enabled.
+[CPU reference] This computes a standard radix-2 CPU NTT for N = 2^24.
+[CPU reference] This may take seconds to minutes depending on CPU and compiler flags.
+[CPU reference] Threads: 16
+[CPU reference] CPU forward NTT time: 422.02 ms
+[PASS] GPU forward NTT matches independent CPU reference
+[PASS] All selected tests passed
+```
+
+8-thread CPU reference:
+
+```text
+./build/test_ntt --cpu-reference --threads 8
+
+Qingming G64 NTT correctness test
+N = 16777216 = 2^24
+[PASS] GPU NTT/iNTT roundtrip
+[PASS] Delta vector forward NTT: NTT([1,0,...,0]) == all ones
+
+[CPU reference] Full-size independent CPU reference enabled.
+[CPU reference] This computes a standard radix-2 CPU NTT for N = 2^24.
+[CPU reference] This may take seconds to minutes depending on CPU and compiler flags.
+[CPU reference] Threads: 8
+[CPU reference] CPU forward NTT time: 519.706 ms
+[PASS] GPU forward NTT matches independent CPU reference
+[PASS] All selected tests passed
+```
+
+Summary:
+
+```text
+Correctness:
+  GPU NTT/iNTT roundtrip: PASS
+  Delta vector test: PASS
+  Full-size independent CPU reference: PASS
+
+CPU forward NTT, N = 2^24:
+  32 threads: 395.624 ms
+  16 threads: 422.02 ms
+   8 threads: 519.706 ms
+```
+
 ## Benchmark
 
 Host-to-host mode:
@@ -112,10 +189,112 @@ Host mode includes H2D copy, GPU kernels, D2H copy, and stream synchronization.
 
 Device mode excludes per-run H2D/D2H copies. It includes device-to-device staging copies, GPU NTT kernels, API overhead, and stream synchronization.
 
+### Benchmark results
+
+Host-to-host mode:
+
+```text
+./build/bench_ntt --runs 20 --warmup 5 --mode host
+
+Qingming G64 NTT Benchmark
+Field: Goldilocks / G64
+Prime: 2^64 - 2^32 + 1
+N: 16777216 = 2^24
+Warmup: 5
+Runs: 20
+Mode: host
+
+[host mode] includes H2D + GPU NTT + D2H + stream sync.
+
+Forward NTT host-to-host:
+  median_ms: 17.3031
+  p90_ms:    17.354
+  min_ms:    17.0801
+  max_ms:    17.3796
+```
+
+Device-only mode:
+
+```text
+./build/bench_ntt --runs 20 --warmup 5 --mode device
+
+Qingming G64 NTT Benchmark
+Field: Goldilocks / G64
+Prime: 2^64 - 2^32 + 1
+N: 16777216 = 2^24
+Warmup: 5
+Runs: 20
+Mode: device
+
+[device mode] excludes per-run H2D/D2H.
+[device mode] includes device-to-device staging copies, GPU NTT kernels, API overhead, and stream sync.
+
+Forward NTT device-only:
+  median_ms: 8.72305
+  p90_ms:    8.74063
+  min_ms:    8.48737
+  max_ms:    8.75238
+```
+
+Both modes:
+
+```text
+./build/bench_ntt --runs 20 --warmup 5 --mode both
+
+Qingming G64 NTT Benchmark
+Field: Goldilocks / G64
+Prime: 2^64 - 2^32 + 1
+N: 16777216 = 2^24
+Warmup: 5
+Runs: 20
+Mode: both
+
+[host mode] includes H2D + GPU NTT + D2H + stream sync.
+
+Forward NTT host-to-host:
+  median_ms: 17.363
+  p90_ms:    17.4305
+  min_ms:    17.0884
+  max_ms:    17.5145
+
+[device mode] excludes per-run H2D/D2H.
+[device mode] includes device-to-device staging copies, GPU NTT kernels, API overhead, and stream sync.
+
+Forward NTT device-only:
+  median_ms: 8.73719
+  p90_ms:    8.76283
+  min_ms:    8.48459
+  max_ms:    8.77394
+```
+
+Summary:
+
+```text
+Forward NTT, N = 2^24:
+
+Host-to-host:
+  median: 17.3031 ms
+  p90:    17.354 ms
+  min:    17.0801 ms
+  max:    17.3796 ms
+
+Device-only:
+  median: 8.72305 ms
+  p90:    8.74063 ms
+  min:    8.48737 ms
+  max:    8.75238 ms
+```
+
 ## Example
 
 ```bash
 ./build/simple_ntt
+```
+
+Observed output:
+
+```text
+Roundtrip: PASS
 ```
 
 ## API
