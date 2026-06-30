@@ -319,15 +319,3 @@ qingming_g64_ntt_forward_device(ctx, 0, d_in, d_out);
 qingming_g64_ntt_inverse_device(ctx, 0, d_out, d_recovered);
 qingming_g64_ntt_sync(ctx, 0);
 ```
-
-## Scope
-
-This first release is intentionally narrow:
-
-- only `N = 2^24`
-- only Goldilocks / G64
-- only AMD HIP
-- no Poseidon
-- no Merkle tree
-- no FRI
-- no full ZK prover
