@@ -1,0 +1,40 @@
+qingming-g64-ntt package
+
+No shell scripts are included.
+
+Files:
+  README.md
+  CMakeLists.txt
+  include/qingming/params.hpp
+  include/qingming/field.hpp
+  include/qingming/layout.hpp
+  src/main.hip
+  .gitignore
+
+Default build:
+  cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+  cmake --build build -j
+
+Default binary:
+  ./build/qingming
+
+Scaling binaries:
+  qingming_p20
+  qingming_p21
+  qingming_p22
+  qingming_p23
+  qingming_p24
+  qingming_p25
+  qingming_p26
+  qingming_p27
+
+Scaling target:
+  cmake --build build --target bench_scaling_fast
+  cmake --build build --target bench_scaling_standard
+
+
+Scaling results:
+  docs/scaling_fast_7900xtx_rocm724.csv
+  docs/scaling_fast_latency_7900xtx_rocm724.png
+  docs/scaling_fast_bandwidth_7900xtx_rocm724.png
+  docs/scaling_fast_butterflies_7900xtx_rocm724.png

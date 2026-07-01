@@ -1,7 +1,15 @@
 build/
+cmake-build-*/
+out/
 *.o
+*.obj
 *.so
+*.dylib
+*.dll
+*.exe
 *.a
+*.lib
+*.log
 .DS_Store
 .vscode/
 .idea/

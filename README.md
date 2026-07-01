@@ -1,451 +1,292 @@
-# Qingming G64 NTT
+# qingming-g64-ntt
 
-Qingming G64 NTT is a minimal AMD HIP implementation of Goldilocks/G64 NTT for STARK-scale workloads.
+`qingming-g64-ntt` is a HIP implementation of a Goldilocks-field NTT for Qingming.
 
-This repository focuses on one primitive only:
+The main validated transform domain is `2^27`. The original logical data size is `2^24`, and the NTT is run after exact `8x` LDE expansion to `2^27`.
 
-- Field: Goldilocks / G64
-- Prime: `p = 2^64 - 2^32 + 1`
-- Fixed domain size: `N = 2^24 = 16,777,216`
-- Decomposition: `256 × 256 × 256`
-- Local operator: 256-point register/wave-shuffle NTT
-- Backend: AMD HIP / ROCm
-- Initial tested environment:
-  - ROCm: `7.2.4`
-  - Compiler: `amdclang 22.0.0git`
-  - Target: `gfx1100`
-  - GPU: AMD Radeon RX 7900 XTX
-  - CPU: AMD Ryzen 9 9950X
+## Status
 
-This is not a full ZK prover. It is a standalone NTT primitive.
+This repository contains:
 
-## What this project provides
+- the validated `2^27` Qingming core implementation,
+- correctness gates,
+- CPU reference checking,
+- performance benchmarks,
+- scaling benchmark targets from `2^20` to `2^27`.
 
-Qingming G64 NTT provides a fixed-domain Goldilocks/G64 NTT operator:
+The default executable is still `qingming`, compiled for `2^27`.
 
-```text
-N = 2^24 = 16,777,216
-```
+Public naming is unified under `qingming`.
 
-It supports:
+## Tested environment
 
-- forward NTT
-- inverse NTT
-- host-to-host API
-- device-resident API
-- full-size GPU NTT/iNTT roundtrip validation
-- delta-vector validation
-- fixed-domain padded protocol validation
-- full-size independent CPU reference validation
-- host-to-host and device-only benchmark modes
+The supplied validation results were measured on:
 
-## Layout
+| Component | Value |
+|---|---|
+| GPU | AMD Radeon RX 7900 XTX |
+| GPU memory reported free | about `23.79 GiB` |
+| ROCm | `7.2.4` |
+| HIP | `7.2.53211-97f5574fe2` |
+| AMD clang | `22.0.0git`, ROCm LLVM `roc-7.2.4` |
+| CPU | AMD Ryzen 9 9950X |
+
+`hipcc --version` from the validation machine:
 
 ```text
-qingming-g64-ntt/
-├── include/qingming_g64_ntt.h
-├── src/qingming_g64_ntt.hip
-├── test/test_ntt.cpp
-├── bench/bench_ntt.cpp
-├── examples/simple_ntt.cpp
-├── CMakeLists.txt
-├── README.md
-└── LICENSE
+HIP version: 7.2.53211-97f5574fe2
+AMD clang version 22.0.0git (https://github.com/RadeonOpenCompute/llvm-project roc-7.2.4 26084 f58b06dce1f9c15707c5f808fd002e18c2accf7e)
+Target: x86_64-unknown-linux-gnu
+Thread model: posix
+InstalledDir: /opt/rocm-7.2.4/lib/llvm/bin
+Configuration file: /opt/rocm-7.2.4/lib/llvm/bin/clang++.cfg
 ```
 
 ## Build
 
 ```bash
-export ROCM_PATH=/opt/rocm-7.2.4
-export PATH=$ROCM_PATH/bin:$ROCM_PATH/llvm/bin:$PATH
-export LD_LIBRARY_PATH=$ROCM_PATH/lib:$ROCM_PATH/lib64:${LD_LIBRARY_PATH:-}
-
-cmake -S . -B build \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_HIP_ARCHITECTURES=gfx1100
-
-cmake --build build -j$(nproc)
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
 ```
 
-## Test
+The default executable is:
 
 ```bash
-./build/test_ntt
+./build/qingming
 ```
 
-Observed output:
-
-```text
-Qingming G64 NTT correctness test
-N = 16777216 = 2^24
-[PASS] GPU NTT/iNTT roundtrip
-[PASS] Delta vector forward NTT: NTT([1,0,...,0]) == all ones
-[PASS] Fixed-domain padded protocol, logical_size=1 padded_to=16777216
-[PASS] Fixed-domain padded protocol, logical_size=2 padded_to=16777216
-[PASS] Fixed-domain padded protocol, logical_size=3 padded_to=16777216
-[PASS] Fixed-domain padded protocol, logical_size=7 padded_to=16777216
-[PASS] Fixed-domain padded protocol, logical_size=16 padded_to=16777216
-[PASS] Fixed-domain padded protocol, logical_size=255 padded_to=16777216
-[PASS] Fixed-domain padded protocol, logical_size=256 padded_to=16777216
-[PASS] Fixed-domain padded protocol, logical_size=257 padded_to=16777216
-[PASS] Fixed-domain padded protocol, logical_size=1024 padded_to=16777216
-[PASS] Fixed-domain padded protocol, logical_size=65535 padded_to=16777216
-[PASS] Fixed-domain padded protocol, logical_size=65536 padded_to=16777216
-[PASS] Fixed-domain padded protocol, logical_size=1048699 padded_to=16777216
-[PASS] Fixed-domain padded protocol, logical_size=8388608 padded_to=16777216
-[PASS] Fixed-domain padded protocol, logical_size=16777216 padded_to=16777216
-[PASS] All selected tests passed
-```
-
-## Fixed-domain padded protocol
-
-Qingming G64 NTT is a fixed-domain operator specialized for:
-
-```text
-N = 2^24 = 16,777,216
-```
-
-For any logical input length:
-
-```text
-L <= 2^24
-```
-
-the input can be embedded into the fixed domain by zero-padding:
-
-```text
-logical input length L
-→ place input[0..L) in the first L slots
-→ zero-fill input[L..2^24)
-→ run the same fixed N = 2^24 G64 NTT operator
-```
-
-Important distinction:
-
-```text
-This is not a native length-L NTT.
-It is an N = 2^24 NTT of a zero-padded vector or polynomial.
-```
-
-This fixed-domain protocol is useful for STARK/LDE-style workloads, where a smaller trace or coefficient vector is embedded into a larger evaluation domain.
-
-The test suite validates the fixed-domain padded protocol by checking:
-
-```text
-logical input
-→ zero-padding to 2^24
-→ GPU NTT
-→ GPU iNTT
-→ recovered[0..L) == original input[0..L)
-→ recovered[L..2^24) == 0
-```
-
-## 8x LDE interpretation
-
-Because the fixed operator domain is:
-
-```text
-N = 2^24
-```
-
-it naturally supports 8x LDE for logical coefficient vectors of length:
-
-```text
-L = 2^21
-```
-
-since:
-
-```text
-2^24 / 2^21 = 8
-```
-
-Protocol:
-
-```text
-2^21 coefficients
-→ zero-pad to 2^24
-→ run fixed N = 2^24 G64 NTT
-→ obtain 8x LDE evaluations
-```
-
-More generally:
-
-```text
-L = 2^21  -> exact 8x LDE into the fixed 2^24 domain
-L < 2^21  -> larger-than-8x fixed-domain extension
-L > 2^21  -> still supported by the fixed operator, but expansion factor is less than 8x
-```
-
-So the current release should be understood as:
-
-```text
-A fixed N = 2^24 Goldilocks/G64 NTT operator that can be used as a zero-padded fixed-domain LDE primitive.
-```
-
-## Strong correctness validation with independent CPU reference
-
-Default correctness test:
+## Correctness commands
 
 ```bash
-./build/test_ntt
+./build/qingming --self-test
+./build/qingming --interface fast --delta --sampled --sample-coeffs 4096
+./build/qingming --interface standard --prelayout tiled --prelayout-check --delta --sampled --sample-coeffs 4096
+./build/qingming --interface fast --cpu-reference --threads 32 --cpu-logical 16777216
 ```
 
-Default mode runs:
-
-- GPU NTT → GPU iNTT roundtrip
-- delta-vector test: `NTT([1,0,...,0]) == [1,1,...,1]`
-- fixed-domain padded protocol tests
-
-Strong validation mode:
+## Benchmark commands
 
 ```bash
-./build/test_ntt --cpu-reference --threads 32
+./build/qingming --interface fast --bench --runs 50 --warmup 1
+./build/qingming --interface standard --prelayout tiled --bench --runs 50 --warmup 1
+./build/qingming --prelayout tiled --prelayout-only --runs 50 --warmup 1
 ```
 
-This mode computes a full-size independent CPU reference NTT for:
+## Scaling benchmark: `2^20` to `2^27`
+
+The default `qingming` binary remains the validated `2^27` target.
+
+For scaling, CMake defines additional executables:
 
 ```text
-N = 2^24 = 16,777,216
+qingming_p20
+qingming_p21
+qingming_p22
+qingming_p23
+qingming_p24
+qingming_p25
+qingming_p26
+qingming_p27
 ```
 
-The CPU reference intentionally does not reuse the GPU 3D decomposition. It uses a standard radix-2 iterative Cooley-Tukey NTT with bit-reversal permutation and compares the full GPU forward output against the CPU reference output.
+These are compiled with `QINGMING_LOG_N=20..27`.
 
-On CPUs such as AMD Ryzen 9 9950X, this is intended as a strong correctness/audit path. It may take noticeably longer than the GPU benchmark.
-
-### CPU reference validation results
-
-32-thread CPU reference:
-
-```text
-./build/test_ntt --cpu-reference --threads 32
-
-Qingming G64 NTT correctness test
-N = 16777216 = 2^24
-[PASS] GPU NTT/iNTT roundtrip
-[PASS] Delta vector forward NTT: NTT([1,0,...,0]) == all ones
-[PASS] Fixed-domain padded protocol, logical_size=1 padded_to=16777216
-[PASS] Fixed-domain padded protocol, logical_size=2 padded_to=16777216
-[PASS] Fixed-domain padded protocol, logical_size=3 padded_to=16777216
-[PASS] Fixed-domain padded protocol, logical_size=7 padded_to=16777216
-[PASS] Fixed-domain padded protocol, logical_size=16 padded_to=16777216
-[PASS] Fixed-domain padded protocol, logical_size=255 padded_to=16777216
-[PASS] Fixed-domain padded protocol, logical_size=256 padded_to=16777216
-[PASS] Fixed-domain padded protocol, logical_size=257 padded_to=16777216
-[PASS] Fixed-domain padded protocol, logical_size=1024 padded_to=16777216
-[PASS] Fixed-domain padded protocol, logical_size=65535 padded_to=16777216
-[PASS] Fixed-domain padded protocol, logical_size=65536 padded_to=16777216
-[PASS] Fixed-domain padded protocol, logical_size=1048699 padded_to=16777216
-[PASS] Fixed-domain padded protocol, logical_size=8388608 padded_to=16777216
-[PASS] Fixed-domain padded protocol, logical_size=16777216 padded_to=16777216
-
-[CPU reference] Full-size independent CPU reference enabled.
-[CPU reference] This computes a standard radix-2 CPU NTT for N = 2^24.
-[CPU reference] This may take seconds to minutes depending on CPU and compiler flags.
-[CPU reference] Threads: 32
-[CPU reference] CPU forward NTT time: 396.474 ms
-[PASS] GPU forward NTT matches independent CPU reference
-[PASS] All selected tests passed
-```
-
-16-thread CPU reference:
-
-```text
-./build/test_ntt --cpu-reference --threads 16
-
-Qingming G64 NTT correctness test
-N = 16777216 = 2^24
-[PASS] GPU NTT/iNTT roundtrip
-[PASS] Delta vector forward NTT: NTT([1,0,...,0]) == all ones
-
-[CPU reference] Threads: 16
-[CPU reference] CPU forward NTT time: 422.02 ms
-[PASS] GPU forward NTT matches independent CPU reference
-[PASS] All selected tests passed
-```
-
-8-thread CPU reference:
-
-```text
-./build/test_ntt --cpu-reference --threads 8
-
-Qingming G64 NTT correctness test
-N = 16777216 = 2^24
-[PASS] GPU NTT/iNTT roundtrip
-[PASS] Delta vector forward NTT: NTT([1,0,...,0]) == all ones
-
-[CPU reference] Threads: 8
-[CPU reference] CPU forward NTT time: 519.706 ms
-[PASS] GPU forward NTT matches independent CPU reference
-[PASS] All selected tests passed
-```
-
-Summary:
-
-```text
-Correctness:
-  GPU NTT/iNTT roundtrip: PASS
-  Delta vector test: PASS
-  Fixed-domain padded protocol: PASS
-  Full-size independent CPU reference: PASS
-
-CPU forward NTT, N = 2^24:
-  32 threads: 396.474 ms
-  16 threads: 422.02 ms
-   8 threads: 519.706 ms
-```
-
-## Benchmark
-
-Host-to-host mode:
+Build all scaling binaries:
 
 ```bash
-./build/bench_ntt --runs 20 --warmup 5 --mode host
+cmake --build build --target qingming_p20 qingming_p21 qingming_p22 qingming_p23 qingming_p24 qingming_p25 qingming_p26 qingming_p27 -j
 ```
 
-Device-only mode:
+Run one point directly:
 
 ```bash
-./build/bench_ntt --runs 20 --warmup 5 --mode device
+./build/qingming_p20 --interface fast --bench --runs 50 --warmup 1 --csv
+./build/qingming_p27 --interface fast --bench --runs 50 --warmup 1 --csv
 ```
 
-Run both:
+Or run the full scaling benchmark through CMake:
 
 ```bash
-./build/bench_ntt --runs 20 --warmup 5 --mode both
+cmake --build build --target bench_scaling_fast
+cmake --build build --target bench_scaling_standard
 ```
 
-Host mode includes H2D copy, GPU kernels, D2H copy, and stream synchronization.
-
-Device mode excludes per-run H2D/D2H copies. It includes device-to-device staging copies, GPU NTT kernels, API overhead, and stream synchronization.
-
-### Benchmark results
-
-Host-to-host mode:
+The scaling targets print a CSV line with this schema:
 
 ```text
-./build/bench_ntt --runs 20 --warmup 5 --mode host
-
-Qingming G64 NTT Benchmark
-Field: Goldilocks / G64
-Prime: 2^64 - 2^32 + 1
-N: 16777216 = 2^24
-Warmup: 5
-Runs: 20
-Mode: host
-
-[host mode] includes H2D + GPU NTT + D2H + stream sync.
-
-Forward NTT host-to-host:
-  median_ms: 17.3031
-  p90_ms:    17.354
-  min_ms:    17.0801
-  max_ms:    17.3796
+CSV,log_n,N,logical_size,interface,prelayout,runs,warmup,min_ms,median_ms,p95_ms,effective_logical_gb_s
 ```
 
-Device-only mode:
-
-```text
-./build/bench_ntt --runs 20 --warmup 5 --mode device
-
-Qingming G64 NTT Benchmark
-Field: Goldilocks / G64
-Prime: 2^64 - 2^32 + 1
-N: 16777216 = 2^24
-Warmup: 5
-Runs: 20
-Mode: device
-
-[device mode] excludes per-run H2D/D2H.
-[device mode] includes device-to-device staging copies, GPU NTT kernels, API overhead, and stream sync.
-
-Forward NTT device-only:
-  median_ms: 8.72305
-  p90_ms:    8.74063
-  min_ms:    8.48737
-  max_ms:    8.75238
-```
-
-Both modes:
-
-```text
-./build/bench_ntt --runs 20 --warmup 5 --mode both
-
-Qingming G64 NTT Benchmark
-Field: Goldilocks / G64
-Prime: 2^64 - 2^32 + 1
-N: 16777216 = 2^24
-Warmup: 5
-Runs: 20
-Mode: both
-
-[host mode] includes H2D + GPU NTT + D2H + stream sync.
-
-Forward NTT host-to-host:
-  median_ms: 17.363
-  p90_ms:    17.4305
-  min_ms:    17.0884
-  max_ms:    17.5145
-
-[device mode] excludes per-run H2D/D2H.
-[device mode] includes device-to-device staging copies, GPU NTT kernels, API overhead, and stream sync.
-
-Forward NTT device-only:
-  median_ms: 8.73719
-  p90_ms:    8.76283
-  min_ms:    8.48459
-  max_ms:    8.77394
-```
-
-Summary:
-
-```text
-Forward NTT, N = 2^24:
-
-Host-to-host:
-  median: 17.3031 ms
-  p90:    17.354 ms
-  min:    17.0801 ms
-  max:    17.3796 ms
-
-Device-only:
-  median: 8.72305 ms
-  p90:    8.74063 ms
-  min:    8.48737 ms
-  max:    8.75238 ms
-```
-
-## Example
+Example parsing command:
 
 ```bash
-./build/simple_ntt
+cmake --build build --target bench_scaling_fast 2>&1 | grep '^CSV,'
 ```
 
-Observed output:
+### Important note on the scaling targets
+
+The `2^27` default path is the original validated production target.
+
+The scaling targets preserve the same three-stage Cooley-Tukey structure:
+
+- two radix-512 stages,
+- one final power-of-two stage,
+- fused transpose/twiddle stages,
+- the same mapped-output contract.
+
+For `2^27`, the final stage is also radix-512, so the default path and `qingming_p27` use the same decomposition size.
+
+## Validated `2^27` correctness results
+
+### Host self-test
 
 ```text
-Roundtrip: PASS
+[PASS] field arithmetic (20,000 randomized checks)
+[PASS] primitive 2^27 root contract
+[PASS] explicit base-512 layout bijection
 ```
 
-## API
-
-The public API is in:
+### Fast interface
 
 ```text
-include/qingming_g64_ntt.h
+[PASS] delta vector: mapped output is all ones over N=2^27
+[PASS] sampled direct evaluation matched the explicit mapped_zyx contract
+[PASS] All selected Qingming correctness gates passed.
 ```
 
-Host APIs:
+### Standard interface
 
-```c
-qingming_g64_ntt_forward(ctx, 0, h_in, h_out);
-qingming_g64_ntt_inverse(ctx, 0, h_out, h_recovered);
+```text
+[PASS] standard->fast direct mapping over all 2^27 elements
+[PASS] fast->standard roundtrip over all 2^27 elements
+[PASS] delta vector: mapped output is all ones over N=2^27
+[PASS] sampled direct evaluation matched the explicit mapped_zyx contract
+[PASS] All selected Qingming correctness gates passed.
 ```
 
-Device-resident APIs:
+### Full CPU reference
 
-```c
-qingming_g64_ntt_forward_device(ctx, 0, d_in, d_out);
-qingming_g64_ntt_inverse_device(ctx, 0, d_out, d_recovered);
-qingming_g64_ntt_sync(ctx, 0);
+```text
+[CPU reference] GPU pipeline: 19.94 ms
+[CPU reference] total forward NTT: 1225.77 ms
+[PASS] full CPU radix-2 reference matched explicit mapped_zyx output over all 2^27 elements
+[PASS] All selected Qingming correctness gates passed.
 ```
+
+## Validated `2^27` benchmark result
+
+### Fast interface
+
+Command:
+
+```bash
+./build/qingming --interface fast --bench --runs 50 --warmup 1
+```
+
+| Interface | Runs | Warmup | Min latency | Median latency | P95 latency | Effective logical BW |
+|---|---:|---:|---:|---:|---:|---:|
+| `fast_prelayout_xyz` | 50 | 1 | 17.9353 ms | 19.2176 ms | 19.4797 ms | 558.7280 GB/s |
+
+### Standard compatibility interface
+
+Command:
+
+```bash
+./build/qingming --interface standard --prelayout tiled --bench --runs 50 --warmup 1
+```
+
+| Interface | Prelayout | Runs | Warmup | Min latency | Median latency | P95 latency | Effective logical BW |
+|---|---|---:|---:|---:|---:|---:|---:|
+| `standard_compat` | `tiled_32x32` | 50 | 1 | 20.7305 ms | 21.9947 ms | 22.3882 ms | 585.8194 GB/s |
+
+### Tiled prelayout only
+
+Command:
+
+```bash
+./build/qingming --prelayout tiled --prelayout-only --runs 50 --warmup 1
+```
+
+| Prelayout | Runs | Warmup | Min latency | Median latency | P95 latency | Effective logical BW |
+|---|---:|---:|---:|---:|---:|---:|
+| `tiled_32x32` | 50 | 1 | 2.9157 ms | 3.1428 ms | 3.1524 ms | 683.3092 GB/s |
+
+## CMake helper targets
+
+```bash
+cmake --build build --target run_self_test
+cmake --build build --target run_fast_effect_test
+cmake --build build --target run_standard_effect_test
+cmake --build build --target run_cpu_reference
+cmake --build build --target bench_fast
+cmake --build build --target bench_standard
+cmake --build build --target bench_prelayout_tiled
+cmake --build build --target bench_scaling_fast
+cmake --build build --target bench_scaling_standard
+```
+
+## Parameters
+
+- Modulus: `0xFFFFFFFF00000001`
+- Generator: `7`
+- Default transform size: `2^27`
+- Default logical size before exact 8x LDE: `2^24`
+- Tiled prelayout: `32x32`
+## Measured fast-interface scaling on RX 7900 XTX
+
+The following scaling run was measured on AMD Radeon RX 7900 XTX, ROCm `7.2.4`, HIP `7.2.53211-97f5574fe2`, with AMD Ryzen 9 9950X host CPU.
+
+Command:
+
+```bash
+cmake --build build --target bench_scaling_fast 2>&1 | grep '^CSV,'
+```
+
+CSV output:
+
+```text
+CSV,20,1048576,131072,fast_prelayout_xyz,none,50,1,0.5317,0.5458,1.1653,153.6901
+CSV,21,2097152,262144,fast_prelayout_xyz,none,50,1,0.7262,0.7657,1.2159,219.1101
+CSV,22,4194304,524288,fast_prelayout_xyz,none,50,1,0.9758,1.0649,1.0821,315.1048
+CSV,23,8388608,1048576,fast_prelayout_xyz,none,50,1,1.5724,1.6696,1.7122,401.9453
+CSV,24,16777216,2097152,fast_prelayout_xyz,none,50,1,2.5556,2.8914,2.9595,464.2042
+CSV,25,33554432,4194304,fast_prelayout_xyz,none,50,1,4.4997,4.8422,5.4525,554.3665
+CSV,26,67108864,8388608,fast_prelayout_xyz,none,50,1,9.1666,9.9209,10.2368,541.1500
+CSV,27,134217728,16777216,fast_prelayout_xyz,none,50,1,17.9455,19.1927,19.4936,559.4528
+```
+
+| log2(N) | N | logical size | median ms | p95 ms | effective logical GB/s | NTT/s | billion elements/s | billion butterflies/s |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 20 | 1,048,576 | 131,072 | 0.5458 | 1.1653 | 153.6901 | 1832.17 | 1.92 | 19.21 |
+| 21 | 2,097,152 | 262,144 | 0.7657 | 1.2159 | 219.1101 | 1305.99 | 2.74 | 28.76 |
+| 22 | 4,194,304 | 524,288 | 1.0649 | 1.0821 | 315.1048 | 939.06 | 3.94 | 43.33 |
+| 23 | 8,388,608 | 1,048,576 | 1.6696 | 1.7122 | 401.9453 | 598.95 | 5.02 | 57.78 |
+| 24 | 16,777,216 | 2,097,152 | 2.8914 | 2.9595 | 464.2042 | 345.85 | 5.80 | 69.63 |
+| 25 | 33,554,432 | 4,194,304 | 4.8422 | 5.4525 | 554.3665 | 206.52 | 6.93 | 86.62 |
+| 26 | 67,108,864 | 8,388,608 | 9.9209 | 10.2368 | 541.1500 | 100.80 | 6.76 | 87.94 |
+| 27 | 134,217,728 | 16,777,216 | 19.1927 | 19.4936 | 559.4528 | 52.10 | 6.99 | 94.41 |
+
+Generated data and charts:
+
+- `docs/scaling_fast_7900xtx_rocm724.csv`
+- `docs/scaling_fast_latency_7900xtx_rocm724.png`
+- `docs/scaling_fast_bandwidth_7900xtx_rocm724.png`
+- `docs/scaling_fast_butterflies_7900xtx_rocm724.png`
+
+### Scaling interpretation
+
+The curve shows three clear regions:
+
+1. `2^20..2^22`: launch overhead, occupancy, and small-problem effects dominate. Effective logical bandwidth rises from about `154 GB/s` to `315 GB/s`.
+2. `2^23..2^24`: the pipeline transitions into large-problem behavior. Effective logical bandwidth reaches about `402..464 GB/s`.
+3. `2^25..2^27`: throughput reaches a stable high-volume plateau around `541..559 GB/s`.
+
+At `2^27`, the implementation reaches:
+
+- median latency: `19.1927 ms`,
+- throughput: `52.10` size-`2^27` NTT/s,
+- element rate: `6.99 billion elements/s`,
+- butterfly rate: `94.41 billion butterflies/s`,
+- p95/median ratio: `1.0157`.
+
+The `2^25..2^27` plateau is the most important part of the curve. It indicates that the implementation scales cleanly into the memory-dominated large-domain regime rather than only performing well at a single size.

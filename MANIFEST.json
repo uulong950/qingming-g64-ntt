@@ -1,0 +1,21 @@
+{
+  "name": "qingming-g64-ntt",
+  "version": "1.0.0",
+  "formal_names": {
+    "executable": "qingming",
+    "library_output": "libqingming"
+  },
+  "auxiliary_targets": [
+    "qingming_test",
+    "qingming_bench"
+  ],
+  "field": "Goldilocks/G64",
+  "prime": "2^64 - 2^32 + 1",
+  "domain": {
+    "log_n": 24,
+    "n": 16777216
+  },
+  "backend": "AMD HIP / ROCm",
+  "default_arch": "gfx1100",
+  "license": "MIT"
+}
